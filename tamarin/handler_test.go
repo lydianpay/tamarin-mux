@@ -397,9 +397,7 @@ var (
 
 type testingResponseWriter struct{}
 
-func (t testingResponseWriter) Header() http.Header {
-	return http.Header{}
-}
+func (t testingResponseWriter) Header() http.Header { return http.Header{} }
 
 func (t testingResponseWriter) Write(message []byte) (int, error) {
 	testLastMessage = string(message)
@@ -408,4 +406,81 @@ func (t testingResponseWriter) Write(message []byte) (int, error) {
 
 func (t testingResponseWriter) WriteHeader(code int) {
 	testLastCode = code
+}
+
+type persistentHeaderResponseWriter struct {
+	headers     http.Header
+	lastMessage string
+	lastCode    int
+}
+
+func (t persistentHeaderResponseWriter) Header() http.Header { return t.headers }
+
+func (t persistentHeaderResponseWriter) Write(message []byte) (int, error) {
+	t.lastMessage = string(message)
+	return len(t.lastMessage), nil
+}
+
+func (t persistentHeaderResponseWriter) WriteHeader(code int) { t.lastCode = code }
+
+func TestPersistentHeader(t *testing.T) {
+	// Ensure a new handler doesn't have any explicit headers
+	h := NewHandler(false)
+	if len(h.addedHeaders) != 0 {
+		t.Errorf("instantiated handler should not have any explicitly defined headers")
+	}
+	// Ensure a handler not created with New... doesn't panic
+	h2 := &handler{}
+	if len(h2.addedHeaders) != 0 {
+		t.Errorf("raw/empty handler should not have any explicitly defined headers and should not panic when assessed")
+	}
+	h2.PersistentHeader("boom", "explodey")
+	// Ensure existing default headers are persisted
+	trw := &persistentHeaderResponseWriter{headers: make(http.Header)}
+	testFunc := func(rw http.ResponseWriter, req *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+		rw.Write([]byte("performing test"))
+	}
+	h.WithHandleFuncs("/test", http.MethodGet, testFunc)
+	h.ServeHTTP(trw, &http.Request{URL: &url.URL{Path: "/test"}, Method: http.MethodGet})
+	if len(trw.headers) == 3 {
+		if _, ok := trw.headers["Access-Control-Allow-Headers"]; !ok {
+			t.Errorf("access-control-allow-headers should have been set")
+		}
+		if _, ok := trw.headers["Access-Control-Allow-Methods"]; !ok {
+			t.Errorf("access-control-allow-methods should have been set")
+		}
+		if _, ok := trw.headers["Access-Control-Allow-Origin"]; !ok {
+			t.Errorf("access-control-allow-origin should have been set")
+		}
+	} else {
+		t.Fatal("expected 3 headers to be written by default when none defined")
+	}
+	// Ensure specific headers are set
+	h.PersistentHeader("newkey", "newvalue")
+	h.ServeHTTP(trw, &http.Request{URL: &url.URL{Path: "/test"}, Method: http.MethodGet})
+	val, ok := trw.headers[http.CanonicalHeaderKey("newkey")]
+	if !ok {
+		t.Fatal("newkey should have been set")
+	}
+	if val[0] != "newvalue" {
+		t.Fatal("newkey should have been set to newvalue")
+	}
+	// Ensure default overrides are persisted
+	h.PersistentHeader("Access-Control-Allow-Headers", "my-allow-headers")
+	h.PersistentHeader("Access-Control-Allow-Methods", "my-allow-methods")
+	h.PersistentHeader("Access-Control-Allow-Origin", "my-allow-origin")
+	h.ServeHTTP(trw, &http.Request{URL: &url.URL{Path: "/test"}, Method: http.MethodGet})
+	val, ok = trw.headers["Access-Control-Allow-Headers"]
+	if !ok || val[0] != "my-allow-headers" {
+		t.Fatal("my-allow-headers should have been set to my-allow-headers")
+	}
+	val, ok = trw.headers["Access-Control-Allow-Methods"]
+	if !ok || val[0] != "my-allow-methods" {
+		t.Fatal("Access-Control-Allow-Methods should have been set to my-allow-methods")
+	}
+	val, ok = trw.headers["Access-Control-Allow-Origin"]
+	if !ok || val[0] != "my-allow-origin" {
+		t.Fatal("Access-Control-Allow-Origin should have been set to my-allow-origin")
+	}
 }
