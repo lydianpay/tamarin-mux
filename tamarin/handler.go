@@ -29,6 +29,7 @@ type handler struct {
 	handleFuncsPUT         map[string][]http.HandlerFunc
 	variableHandlersPUT    map[string][]http.HandlerFunc
 	staticHandlersPUT      map[string][]http.HandlerFunc
+	addedHeaders           map[string]string
 }
 
 // NewHandler returns a fresh Handler / Mux.
@@ -51,6 +52,7 @@ func NewHandler(verbose bool) *handler {
 		handleFuncsPUT:         make(map[string][]http.HandlerFunc),
 		variableHandlersPUT:    make(map[string][]http.HandlerFunc),
 		staticHandlersPUT:      make(map[string][]http.HandlerFunc),
+		addedHeaders:           make(map[string]string),
 	}
 }
 
@@ -136,6 +138,14 @@ func (h *handler) PutF(path string, handlers ...http.HandlerFunc) *handler {
 	} else {
 		h.handleFuncsPUT[path] = handlers
 	}
+	return h
+}
+
+func (h *handler) PersistentHeader(key, val string) *handler {
+	if h.addedHeaders == nil {
+		h.addedHeaders = make(map[string]string)
+	}
+	h.addedHeaders[key] = val
 	return h
 }
 
@@ -355,10 +365,21 @@ func (s *handler) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// Apply explicitly defined headers
+	for k, v := range s.addedHeaders {
+		rw.Header().Set(k, v)
+	}
+
 	// Set open CORS on all other requests
-	rw.Header().Set("Access-Control-Allow-Origin", "*")
-	rw.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS, PUT, DELETE")
-	rw.Header().Set("Access-Control-Allow-Headers", "*")
+	if _, ok := s.addedHeaders["Access-Control-Allow-Origin"]; !ok {
+		rw.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	if _, ok := s.addedHeaders["Access-Control-Allow-Methods"]; !ok {
+		rw.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS, PUT, DELETE")
+	}
+	if _, ok := s.addedHeaders["Access-Control-Allow-Headers"]; !ok {
+		rw.Header().Set("Access-Control-Allow-Headers", "*")
+	}
 
 	reqPath := req.URL.Path
 	if s.verbose {
